@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E-Waste Management System</title>
+<link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+<link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" rel="stylesheet">
+<style>
+  :root { --g1:#14532d; --g2:#1b7a4b; --soft:#e8f3ec; }
+  body { background:#f3f7f4; font-family: 'Segoe UI', system-ui, sans-serif; }
+  .sidebar { position:fixed; top:0; left:0; bottom:0; width:260px; overflow-y:auto; padding:1.2rem .8rem;
+             background:linear-gradient(180deg,var(--g1),var(--g2)); color:#fff; }
+  .brand { font-size:1.25rem; font-weight:700; padding:0 .6rem 1rem; }
+  .brand small { display:block; font-size:.72rem; font-weight:400; opacity:.75; }
+  .sidebar .nav-link { color:rgba(255,255,255,.85); border-radius:8px; padding:.45rem .7rem; font-size:.92rem; }
+  .sidebar .nav-link:hover { background:rgba(255,255,255,.12); color:#fff; }
+  .sidebar .nav-link.active { background:#fff; color:var(--g1); font-weight:600; }
+  .nav-head { font-size:.7rem; letter-spacing:.08em; text-transform:uppercase; opacity:.6; margin:1rem .7rem .3rem; }
+  main { margin-left:260px; padding:1.6rem 2rem; }
+  .stat { background:#fff; border-radius:14px; padding:1.1rem 1.2rem; box-shadow:0 2px 8px rgba(0,0,0,.05); height:100%; }
+  .stat i { font-size:1.5rem; color:var(--g2); }
+  .stat .v { font-size:1.7rem; font-weight:700; line-height:1.1; }
+  .panel { background:#fff; border-radius:14px; padding:1.2rem; box-shadow:0 2px 8px rgba(0,0,0,.05); }
+  .table thead th { background:var(--soft); color:var(--g1); white-space:nowrap; font-size:.85rem; }
+  .table td { vertical-align:middle; font-size:.9rem; }
+  .btn-eco { background:var(--g2); color:#fff; border:none; }
+  .btn-eco:hover { background:var(--g1); color:#fff; }
+  .flow { display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; }
+  .step { background:#fff; border:1px solid #cfe2d6; border-radius:10px; padding:.5rem .8rem; min-width:130px; }
+  .step.muted { background:#f6f6f6; border-style:dashed; color:#888; }
+  .step .t { font-size:.7rem; text-transform:uppercase; letter-spacing:.05em; color:#6b8a77; }
+  .arrow { color:var(--g2); font-size:1.2rem; }
+  #toasts { position:fixed; top:1rem; right:1rem; z-index:2000; }
+  @media (max-width: 900px) { .sidebar { position:static; width:auto; } main { margin-left:0; padding:1rem; } }
+</style>
+</head>
+<body>
+<div class="sidebar">
+  <div class="brand"><i class="bi bi-recycle"></i> E-Waste Manager<small>Collection &bull; Recycling &bull; Certification</small></div>
+  <nav class="nav flex-column">
+    <a class="nav-link" data-key="dash" href="#" onclick="showDashboard();return false"><i class="bi bi-speedometer2 me-2"></i>Dashboard</a>
+    <a class="nav-link" data-key="trace" href="#" onclick="showTrace();return false"><i class="bi bi-diagram-3 me-2"></i>Traceability</a>
+    <div class="nav-head">Manage data</div>
+    <div id="nav-tables"></div>
+  </nav>
+</div>
+
+<main id="content"></main>
+<div id="toasts"></div>
+
+<div class="modal fade" id="formModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title" id="formTitle"></h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body" id="formBody"></div>
+      <div class="modal-footer">
+        <button class="btn btn-light" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-eco" onclick="saveForm()"><i class="bi bi-check2 me-1"></i>Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+<script>
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let TABLES = [], CUR = null, EDITING = null, optCache = {}, modal = null, timer = null;
+
+async function api(url, opts) {
+  const r = await fetch(url, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+function toast(msg, ok = true) {
+  const el = document.createElement('div');
+  el.className = 'toast show align-items-center text-bg-' + (ok ? 'success' : 'danger') + ' border-0 mb-2';
+  el.innerHTML = '<div class="d-flex"><div class="toast-body">' + esc(msg) + '</div></div>';
+  $('#toasts').appendChild(el);
+  setTimeout(() => el.remove(), ok ? 3000 : 6000);
+}
+
+function setActive(key) {
+  document.querySelectorAll('.sidebar .nav-link').forEach(a => a.classList.toggle('active', a.dataset.key === key));
+}
+
+async function init() {
+  modal = new bootstrap.Modal($('#formModal'));
+  try {
+    TABLES = await api('/api/meta');
+  } catch (e) { toast(e.message, false); return; }
+  $('#nav-tables').innerHTML = TABLES.map(t =>
+    `<a class="nav-link" data-key="${t.key}" href="#" onclick="openTable('${t.key}');return false"><i class="bi bi-table me-2"></i>${esc(t.title)}</a>`).join('');
+  showDashboard();
+}
+
+/* ---------------- Dashboard ---------------- */
+async function showDashboard() {
+  setActive('dash');
+  try {
+    const [s, st] = await Promise.all([api('/api/stats'), api('/api/stats/status')]);
+    const cards = [['Requesters','REQUESTERS','bi-people'],['Pickup requests','REQUESTS','bi-truck'],
+      ['Items collected','ITEMS','bi-pc-display'],['Collection centres','CENTRES','bi-geo-alt'],
+      ['Recyclers','RECYCLERS','bi-recycle'],['Certificates','CERTIFICATES','bi-patch-check'],
+      ['Total weight (kg)','TOTAL_WEIGHT','bi-speedometer2'],['Est. value','TOTAL_VALUE','bi-cash-coin']];
+    $('#content').innerHTML = `
+      <h3 class="mb-1">Dashboard</h3><p class="text-muted">Overview of the e-waste collection and recycling network</p>
+      <div class="row g-3 mb-4">${cards.map(c => `
+        <div class="col-6 col-lg-3"><div class="stat"><div class="d-flex justify-content-between">
+          <div><div class="text-muted small">${c[0]}</div><div class="v">${Number(s[c[1]] ?? 0).toLocaleString('en-IN')}</div></div>
+          <i class="bi ${c[2]}"></i></div></div></div>`).join('')}</div>
+      <div class="panel"><h6 class="mb-3">Pickup requests by status</h6>
+        ${st.length ? st.map(r => `<span class="me-2">${badge('Status', r.STATUS)} <b>${r.CNT}</b></span>`).join('') : '<span class="text-muted">No requests yet</span>'}
+      </div>`;
+  } catch (e) { toast(e.message, false); }
+}
+
+/* ---------------- Table pages ---------------- */
+function badge(name, v) {
+  const map = { High:'danger', Medium:'warning text-dark', Low:'success', Completed:'success', 'Picked Up':'info text-dark',
+                Scheduled:'primary', Requested:'secondary', Cancelled:'dark' };
+  return `<span class="badge bg-${map[v] || 'secondary'}">${esc(v)}</span>`;
+}
+
+function fmt(c, v) {
+  if (v === null || v === undefined || v === '') return '<span class="text-muted">&mdash;</span>';
+  if (c.name === 'Estimated_Value') return '\u20B9' + Number(v).toLocaleString('en-IN');
+  if (c.name === 'Hazard_Level' || c.name === 'Status') return badge(c.name, v);
+  return esc(v);
+}
+
+function openTable(key) {
+  CUR = TABLES.find(t => t.key === key);
+  setActive(key);
+  $('#content').innerHTML = `
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+      <div><h3 class="mb-0">${esc(CUR.title)}</h3><span class="text-muted small" id="count"></span></div>
+      <div class="d-flex gap-2">
+        <div class="input-group"><span class="input-group-text"><i class="bi bi-search"></i></span>
+          <input id="q" class="form-control" placeholder="Search..." oninput="debounceLoad()"></div>
+        <button class="btn btn-eco text-nowrap" onclick="openForm(null)"><i class="bi bi-plus-lg me-1"></i>Add new</button>
+      </div>
+    </div>
+    <div class="panel"><div class="table-responsive" id="grid"></div></div>`;
+  loadRows();
+}
+
+function debounceLoad() { clearTimeout(timer); timer = setTimeout(loadRows, 250); }
+
+async function loadRows() {
+  const q = ($('#q') ? $('#q').value.trim() : '');
+  try {
+    const rows = await api('/api/' + CUR.key + (q ? '?q=' + encodeURIComponent(q) : ''));
+    CUR.rows = rows;
+    $('#count').textContent = rows.length + ' record' + (rows.length === 1 ? '' : 's');
+    if (!rows.length) { $('#grid').innerHTML = '<p class="text-muted text-center my-4">No records found</p>'; return; }
+    $('#grid').innerHTML = `<table class="table table-hover align-middle mb-0"><thead><tr>
+      ${CUR.cols.map(c => `<th>${esc(c.label)}</th>`).join('')}<th class="text-end">Actions</th></tr></thead><tbody>
+      ${rows.map((r, i) => `<tr>${CUR.cols.map(c => `<td>${fmt(c, r[c.name])}</td>`).join('')}
+        <td class="text-end text-nowrap">
+          ${CUR.updatable ? `<button class="btn btn-sm btn-outline-success me-1" onclick="editRow(${i})"><i class="bi bi-pencil"></i></button>` : ''}
+          <button class="btn btn-sm btn-outline-danger" onclick="delRow(${i})"><i class="bi bi-trash"></i></button></td></tr>`).join('')}
+      </tbody></table>`;
+  } catch (e) { toast(e.message, false); }
+}
+
+async function getOptions(tbl) {
+  if (!optCache[tbl]) optCache[tbl] = await api('/api/options/' + tbl);
+  return optCache[tbl];
+}
+
+function editRow(i) { openForm(CUR.rows[i]); }
+
+async function openForm(row) {
+  EDITING = row;
+  $('#formTitle').textContent = (row ? 'Edit ' : 'Add ') + CUR.title.replace(/ \(.*\)$/, '');
+  let html = '';
+  for (const c of CUR.cols) {
+    if (c.readonly) continue;
+    const auto = c.pk && !c.required;
+    if (auto && !row) continue;                       // auto-numbered keys are hidden when adding
+    const val = row ? (row[c.name] ?? '') : '';
+    const dis = (row && c.pk) ? 'disabled' : '';
+    const id = 'f_' + c.name;
+    let input;
+    if (c.fk) {
+      const opts = await getOptions(c.fk);
+      input = `<select id="${id}" class="form-select" ${dis}><option value="">Select...</option>` +
+        opts.map(o => `<option value="${esc(o.value)}" ${String(o.value) === String(val) ? 'selected' : ''}>${esc(o.label)}</option>`).join('') + '</select>';
+    } else if (c.options) {
+      input = `<select id="${id}" class="form-select" ${dis}>${c.required ? '<option value="">Select...</option>' : '<option value="">(default)</option>'}` +
+        c.options.map(o => `<option ${o === val ? 'selected' : ''}>${esc(o)}</option>`).join('') + '</select>';
+    } else {
+      const type = c.type === 'date' ? 'date' : (c.type === 'num' ? 'number' : 'text');
+      input = `<input id="${id}" type="${type}" ${type === 'number' ? 'step="any" min="0"' : ''} class="form-control" value="${esc(val)}" ${dis}>`;
+    }
+    html += `<div class="mb-3"><label class="form-label fw-semibold small">${esc(c.label)}${c.required ? ' <span class="text-danger">*</span>' : ''}</label>${input}</div>`;
+  }
+  $('#formBody').innerHTML = html;
+  modal.show();
+}
+
+async function saveForm() {
+  const body = {};
+  for (const c of CUR.cols) {
+    if (c.readonly) continue;
+    if (EDITING && c.pk) { body[c.name] = EDITING[c.name]; continue; }
+    const el = document.getElementById('f_' + c.name);
+    if (!el) continue;
+    const v = el.value.trim();
+    if (c.required && v === '') { toast(c.label + ' is required', false); return; }
+    body[c.name] = v === '' ? null : v;
+  }
+  try {
+    const res = await api('/api/' + CUR.key, { method: EDITING ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    modal.hide(); delete optCache[CUR.key]; toast(res.message); loadRows();
+  } catch (e) { toast(e.message, false); }
+}
+
+async function delRow(i) {
+  const row = CUR.rows[i];
+  if (!confirm('Delete this record? This cannot be undone.')) return;
+  const qs = CUR.cols.filter(c => c.pk).map(c => c.name + '=' + encodeURIComponent(row[c.name])).join('&');
+  try {
+    const res = await api('/api/' + CUR.key + '?' + qs, { method: 'DELETE' });
+    delete optCache[CUR.key]; toast(res.message); loadRows();
+  } catch (e) { toast(e.message, false); }
+}
+
+/* ---------------- Traceability ---------------- */
+async function showTrace() {
+  setActive('trace');
+  try {
+    const reqs = await api('/api/options/PICKUP_REQUEST');
+    $('#content').innerHTML = `
+      <h3 class="mb-1">Traceability</h3>
+      <p class="text-muted">Follow every item of a pickup request from the requester to its recycling certificate</p>
+      <div class="panel mb-3"><div class="d-flex gap-2 flex-wrap">
+        <select id="traceSel" class="form-select w-auto"><option value="">Select a pickup request...</option>
+          ${reqs.map(o => `<option value="${esc(o.value)}">Request ${esc(o.label)}</option>`).join('')}</select>
+        <button class="btn btn-eco" onclick="runTrace()"><i class="bi bi-search me-1"></i>Trace</button></div></div>
+      <div id="traceOut"></div>`;
+  } catch (e) { toast(e.message, false); }
+}
+
+async function runTrace() {
+  const id = $('#traceSel').value;
+  if (!id) { toast('Select a pickup request first', false); return; }
+  try {
+    const rows = await api('/api/trace/' + id);
+    if (!rows.length) { $('#traceOut').innerHTML = '<div class="panel text-muted">This request has no items yet.</div>'; return; }
+    const step = (t, body, cls = '') => `<div class="step ${cls}"><div class="t">${t}</div><div class="fw-semibold">${body}</div></div>`;
+    const arrow = '<i class="bi bi-arrow-right arrow"></i>';
+    const r0 = rows[0];
+    $('#traceOut').innerHTML = `<div class="panel mb-3"><b>Request #${r0.REQUEST_ID}</b> &middot; ${esc(r0.REQUESTER_NAME)}
+        (${esc(r0.REQUESTER_TYPE)}) &middot; raised ${esc(r0.REQUEST_DATE)} &middot; ${badge('Status', r0.STATUS)}</div>` +
+      rows.map(r => `<div class="panel mb-3"><div class="flow">
+        ${step('Item ' + r.ITEM_NO, esc(r.ITEM_NAME) + '<div class="small fw-normal">' + esc(r.CATEGORY) + ' &middot; ' + badge('Hazard', r.HAZARD_LEVEL) + '</div>')}
+        ${arrow}${step('Collection centre', '#' + r.CENTRE_ID + ' ' + esc(r.CENTRE_CITY))}
+        ${arrow}${r.MATERIAL_NAME ? step('Recycled material', esc(r.MATERIAL_NAME) + '<div class="small fw-normal">' + (r.MATERIAL_WEIGHT ?? '-') + ' kg</div>') : step('Recycled material', 'Not processed yet', 'muted')}
+        ${arrow}${r.RECYCLER_NAME ? step('Recycler', esc(r.RECYCLER_NAME)) : step('Recycler', '&mdash;', 'muted')}
+        ${arrow}${r.CERTIFICATE_NO ? step('Certificate', '#' + r.CERTIFICATE_NO + '<div class="small fw-normal">valid till ' + esc(r.VALID_UPTO) + '</div>') : step('Certificate', 'Not issued', 'muted')}
+      </div></div>`).join('');
+  } catch (e) { toast(e.message, false); }
+}
+
+init();
+</script>
+</body>
+</html>
